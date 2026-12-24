@@ -1,11 +1,12 @@
 import type { QuickReportKind } from '../types/quickReports';
 import { newKey } from './submit';
+import type { Receipt } from './tracking';
 
 export interface PendingReport {
   key: string;
   kind: QuickReportKind;
   saved_at: string;
-  sent?: { id: string; no_photos: boolean };
+  sent?: Receipt;
   error?: string;
   /** La copia cifrada no se pudo abrir. Se conserva y se vuelve a intentar. */
   unreadable?: boolean;
@@ -152,7 +153,7 @@ const validDate = (value: unknown) => typeof value === 'string' && Number.isFini
 export function pendingMetadata(item: StoredPending): PendingReport {
   return {
     key: item.key, kind: item.kind, saved_at: validDate(item.saved_at) ?? new Date().toISOString(),
-    ...(item.sent ? { sent: { id: item.sent.id, no_photos: item.sent.no_photos } } : {}),
+    ...(item.sent ? { sent: item.sent } : {}),
     ...(item.error ? { error: item.error === TOO_BIG ? TOO_BIG : REJECTED } : {}),
     ...(item.unreadable ? { unreadable: true } : {}),
   };
@@ -205,6 +206,24 @@ export async function insertPending(kind: QuickReportKind, key: string, payload:
   } finally {
     if (saving.get(key) === started) saving.delete(key);
   }
+}
+
+/** Guarda el código y la clave de un pedido que llegó a la primera, sin pasar por la cola. */
+export async function insertReceipt(kind: QuickReportKind, key: string, sent: Receipt): Promise<void> {
+  const item: StoredPending = { key, kind, saved_at: new Date().toISOString(), token: newKey(), sent };
+  await transaction<void>('readwrite', (store, done) => { store.add(item); done(undefined); });
+}
+
+/** Anota lo último que respondió el servidor. Si la persona ya quitó el aviso, no lo vuelve a crear. */
+export async function noteSeen(key: string, seen: Receipt['seen']): Promise<void> {
+  await transaction<void>('readwrite', (store, done) => {
+    const request = store.get(key);
+    request.onsuccess = () => {
+      const current: StoredPending | undefined = request.result;
+      if (current?.sent) store.put({ ...current, token: newKey(), sent: { ...current.sent, seen } });
+      done(undefined);
+    };
+  });
 }
 
 export async function deletePending(key: string): Promise<void> {

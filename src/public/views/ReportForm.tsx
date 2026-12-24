@@ -9,7 +9,9 @@ import {
 } from '../design/ui';
 import { pickHelp, useHelp } from '../help';
 import { ItemList } from '../ItemList';
-import { savePending, usePending } from '../pending';
+import { savePending, saveReceipt, usePending } from '../pending';
+import RequestStatus, { PassKey } from '../RequestStatus';
+import { newTrackingKey, receiptOf, type Receipt } from '../tracking';
 import { newKey, SendError, sendReport, shrinkPhoto } from '../submit';
 import LegalLine from '../LegalLine';
 import PendingCopy, { forget } from '../PendingCopy';
@@ -118,7 +120,17 @@ function Nearby({ topic, province, at }: Pick<Draft, 'topic' | 'province' | 'at'
   );
 }
 
-function Done({ kind, id, noPhotos }: { kind: QuickReportKind; id: string; noPhotos: boolean }) {
+interface Received { pendingKey: string; receipt: Receipt; unsaved: boolean }
+
+function Done({ kind, pendingKey, receipt, unsaved, onShow }: Received & { kind: QuickReportKind; onShow: (key: string) => void }) {
+  const { id, tracking_key } = receipt;
+  const seen = usePending().items.find((i) => i.key === pendingKey)?.sent?.seen ?? receipt.seen;
+  const [passing, setPassing] = useState(false);
+  // Esta pantalla ya muestra el pedido: el aviso de arriba espera a que la persona salga.
+  useEffect(() => {
+    onShow(pendingKey);
+    return () => onShow('');
+  }, [pendingKey, onShow]);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -131,10 +143,27 @@ function Done({ kind, id, noPhotos }: { kind: QuickReportKind; id: string; noPho
         <p className="pub-code">{id}</p>
         <p>Anótalo o toma una captura de pantalla.</p>
       </Notice>
-      {noPhotos && (
+      {receipt.no_photos && (
         <Notice tone="warn" title="Las fotos no se guardaron">
           <p>Estamos recibiendo demasiadas. Lo que escribiste sí llegó.</p>
         </Notice>
+      )}
+      {tracking_key && (
+        <div className="pub-stack">
+          <h2 className="pub-h2">Cómo va tu pedido</h2>
+          <RequestStatus seen={seen} />
+          {unsaved ? (
+            <Notice tone="warn" title="Este teléfono no pudo guardar la clave" live="alert">
+              <p>Anota el código y la clave, o compártelos. Sin la clave no podrás ver el estado después.</p>
+            </Notice>
+          ) : (
+            <>
+              <p>Queda guardado en este navegador. Vuelve a abrir la página para ver si cambió. Si el teléfono no es tuyo, quítalo en el inicio con «Ya lo anoté»: quien lo use puede ver el código y el estado.</p>
+              <div><Button variant="quiet" compact aria-expanded={passing} onClick={() => setPassing(!passing)}>Ver desde otro teléfono</Button></div>
+            </>
+          )}
+          {(unsaved || passing) && <PassKey id={id} tracking_key={tracking_key} />}
+        </div>
       )}
       <div className="pub-stack">
         <h2 className="pub-h2">Qué pasa ahora</h2>
@@ -185,7 +214,7 @@ function Waiting({ id }: { id: string }) {
   );
 }
 
-export default function ReportForm({ kind }: { kind: QuickReportKind }) {
+export default function ReportForm({ kind, onShow }: { kind: QuickReportKind; onShow: (key: string) => void }) {
   const copy = COPY[kind];
   const [draft, setDraft] = useState(() => loadDraft(kind));
   const [photos, setPhotos] = useState<string[]>([]);
@@ -196,9 +225,9 @@ export default function ReportForm({ kind }: { kind: QuickReportKind }) {
   const [errors, setErrors] = useState<Errors>({});
   const [progress, setProgress] = useState<number | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [done, setDone] = useState<{ id: string; noPhotos: boolean } | null>(null);
+  const [done, setDone] = useState<Received | null>(null);
   const [waiting, setWaiting] = useState(false);
-  const attempt = useRef({ body: '', key: '' });
+  const attempt = useRef({ body: '', key: '', tracking_key: '' });
   const busy = useRef(false);
   const completed = useRef(false);
   const form = useRef<HTMLFormElement>(null);
@@ -280,10 +309,10 @@ export default function ReportForm({ kind }: { kind: QuickReportKind }) {
     };
     // Reintentar lo mismo usa la misma clave (no se duplica); si la persona corrigió algo, es un envío nuevo.
     const body = JSON.stringify(report);
-    if (attempt.current.body !== body) attempt.current = { body, key: newKey() };
-    const { key } = attempt.current;
+    if (attempt.current.body !== body) attempt.current = { body, key: newKey(), tracking_key: newTrackingKey() };
+    const { key, tracking_key } = attempt.current;
     // Sin hora del teléfono: solo la copia guardada la lleva. Con un reloj atrasado, un pedido de ahora parecería viejo.
-    const payload = { ...report, lopdp_consent_accepted: consent, idempotency_key: key };
+    const payload = { ...report, lopdp_consent_accepted: consent, idempotency_key: key, ...(kind === 'ayuda' && { tracking_key }) };
     busy.current = true;
     setProgress(0);
     try {
@@ -296,8 +325,11 @@ export default function ReportForm({ kind }: { kind: QuickReportKind }) {
       completed.current = true;
       saveDraft(kind, null);
       if (fixes) forget(fixes);
-      if (sent) setDone({ id: sent.id, noPhotos: photos.length > 0 && sent.photos_saved === 0 });
-      else setWaiting(true);
+      if (sent) {
+        const received = { pendingKey: key, receipt: receiptOf(payload, sent), unsaved: false };
+        setDone(received);
+        if (kind === 'ayuda') void saveReceipt(kind, key, received.receipt).catch(() => setDone({ ...received, unsaved: true }));
+      } else setWaiting(true);
     } catch (err) {
       setFailure((err as Error).message);
     } finally {
@@ -307,7 +339,7 @@ export default function ReportForm({ kind }: { kind: QuickReportKind }) {
   };
 
   if (waiting) return <Waiting id={attempt.current.key} />;
-  if (done) return <Done kind={kind} {...done} />;
+  if (done) return <Done kind={kind} onShow={onShow} {...done} />;
 
   return (
     <form className="pub-form" ref={form} onSubmit={submit} noValidate>

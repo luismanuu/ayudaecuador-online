@@ -36,6 +36,7 @@ const sections = (onOpenRights: () => void): LegalSection[] => [
           <li><strong>Datos:</strong> qué pasa, lugar o ubicación exacta, teléfono y, si quieres, detalles y hasta 3 fotos.</li>
           <li><strong>Para qué:</strong> coordinar la ayuda y contactarte.</li>
           <li><strong>Quién los ve:</strong> solo administración y coordinación. No se publican.</li>
+          <li><strong>El estado de tu pedido:</strong> lo ve quien tenga el código y la clave que crea tu teléfono. Solo ve si está recibido, en atención o resuelto, y cuándo cambió. El servidor no guarda la clave, solo una huella para reconocerla.</li>
           <li><strong>Base legal:</strong> tu consentimiento, o proteger la vida de alguien en peligro.</li>
         </Items>
 
@@ -222,7 +223,8 @@ const sections = (onOpenRights: () => void): LegalSection[] => [
           <li>Si dejas un pedido o reporte a medias, el borrador queda en esa pestaña, con el teléfono y la ubicación. Se borra al enviarlo o cerrar la pestaña. Las fotos no se guardan ahí.</li>
           <li>Si envías un pedido o reporte y no se confirma que llegó, se guarda cifrado en este navegador y se envía al volver la señal. Incluye el teléfono, la ubicación y las fotos que agregaste. La clave se guarda en el mismo navegador.</li>
           <li>Cualquiera que use este navegador puede abrir esa copia: ver los avisos y los códigos, enviar o borrar lo pendiente y abrir el texto de un envío rechazado para corregirlo. Si compartes el teléfono, puedes borrarla en el mismo aviso.</li>
-          <li>Lo que falta enviar no vence: la copia queda hasta que se confirme la entrega o la borres. También se pierde si borras los datos del navegador, o si el navegador borra los del sitio para liberar espacio o por falta de uso. Al confirmarse la entrega se borra el contenido y queda solo el código, hasta que pulses «Ya lo anoté».</li>
+          <li>Lo que falta enviar no vence: la copia queda hasta que se confirme la entrega o la borres. También se pierde si borras los datos del navegador, o si el navegador borra los del sitio para liberar espacio o por falta de uso. Al confirmarse la entrega se borra el contenido y queda el código, hasta que pulses «Ya lo anoté».</li>
+          <li>De un pedido de ayuda que llegó quedan también la clave para consultarlo y el último estado, sin cifrar. Cualquiera que use este navegador puede verlos. Se borran al pulsar «Ya lo anoté». Si consultas un pedido enviado desde otro teléfono, no guardamos nada.</li>
           <li>Si ya tenías envíos pendientes de la versión anterior, la aplicación los cifra en el mismo navegador y los envía igual. Si el navegador no puede cifrarlos, los conserva como estaban hasta enviarlos. Borrar la copia del dispositivo detiene los reintentos. No retira un envío que ya recibió el equipo.</li>
           <li>Si usas el panel sin conexión, algunos formularios esperan en el teléfono hasta enviarse, con los datos que escribiste.</li>
           <li>Si buscas centros cercanos, tu ubicación no sale de tu teléfono.</li>

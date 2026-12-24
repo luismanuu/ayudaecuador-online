@@ -105,7 +105,7 @@ import { SEAL_DELAY_MS, sealPersisted } from './server/persistence.ts';
 import { privateFiles } from './server/privateFiles.ts';
 import { adminRightsRouter, publicRightsRouter, RIGHTS_DAYS } from './server/rightsRequests.ts';
 import { RIGHTS } from './src/types/rightsRequests.ts';
-import { createQuickReportsRouter } from './server/quickReports.ts';
+import { createQuickReportsRouter, quickReportStatus } from './server/quickReports.ts';
 
 import { oneLine } from './server/plainText.ts';
 import { createCentersRouter, isNeedCategory, OTHER_CENTER } from './server/centersRouter.ts';
@@ -455,6 +455,8 @@ app.use('/api/v1/intelligence/feeds', createRateLimiter('intel_feeds', 20, 60_00
 app.use('/api/v1/extract/clean', createRateLimiter('fast_extract', 20, 60_000));
 app.use('/api/v1/search/semantic', createRateLimiter('semantic_search', 40, 60_000));
 app.use('/api/v1/auth/curator-session', createRateLimiter('curator_login', 10, 60_000));
+// Antes del límite general: en un albergue con una sola conexión, consultar no debe frenar los pedidos nuevos.
+app.post('/api/v1/quick-reports/status', createRateLimiter('quick_report_status', 60, 60_000), quickReportStatus);
 app.use('/api', createRateLimiter('api_general', 120, 60_000));
 app.post('/api/v2/reunification/tips', createRateLimiter('private_tips', 10, 60_000));
 app.use('/api/v2/reunification/tips', tipRoutes());

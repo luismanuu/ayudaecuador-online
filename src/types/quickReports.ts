@@ -21,6 +21,12 @@ export const QUICK_TOPICS: Record<QuickReportKind, { id: string; label: string }
 
 export const MAX_PHOTOS = 3;
 
+/** Lo único que ve quien consulta su pedido con el código y la clave. */
+export interface RequestState { status: QuickReportStatus; changed_at: string }
+
+/** Clave para consultar un pedido: 80 bits al azar. Sin I, O, 0 ni 1, que se confunden al copiarla a mano. */
+export const TRACKING_KEY = /^[A-HJ-NP-Z2-9]{16}$/;
+
 /** Solo lo ven coordinación y administración. Nunca sale en rutas públicas. */
 export interface QuickReport {
   id: string;

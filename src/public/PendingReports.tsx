@@ -1,16 +1,48 @@
 import { useState } from 'react';
 import { Check, Clock, TriangleAlert } from 'lucide-react';
 import { Button, Notice } from './design/ui';
-import PendingCopy from './PendingCopy';
+import PendingCopy, { forget } from './PendingCopy';
+import RequestStatus, { PassKey } from './RequestStatus';
+import type { Receipt } from './tracking';
 import { saveDraft } from './views/ReportForm';
-import { readPending, removePending, sendPending, usePending, type PendingReport } from './pending';
+import { readPending, sendPending, usePending, type PendingReport } from './pending';
 
 const when = new Intl.DateTimeFormat('es-EC', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+/** Lo que ya llegó. Con la clave guardada, el estado se ve sin escribir nada. */
+function Arrived({ item, sent, name }: { item: PendingReport; sent: Receipt; name: string }) {
+  const [open, setOpen] = useState<'pasar' | 'quitar' | null>(null);
+  const { id, tracking_key } = sent;
+  return (
+    <Notice tone="success" icon={Check} title={`Tu ${name} ya llegó`} live="status">
+      <p>Tu código: <strong>{id}</strong>. Anótalo.</p>
+      {sent.no_photos && <p>Las fotos no se guardaron. Lo que escribiste sí llegó.</p>}
+      {tracking_key ? <RequestStatus seen={sent.seen} />
+        : item.kind === 'ayuda' && <p>Es de antes de que se pudiera consultar el estado. El equipo lo recibió, pero aquí no podemos mostrar cómo va.</p>}
+      {open === 'quitar' ? (
+        <>
+          <p>Si lo quitas, este teléfono borra el código y la clave, y deja de mostrar el estado.</p>
+          <div className="pub-pair">
+            <Button variant="quiet" compact onClick={() => forget(item.key)}>Sí, quitar</Button>
+            <Button variant="quiet" compact onClick={() => setOpen(null)}>No quitar</Button>
+          </div>
+        </>
+      ) : (
+        <div className="pub-pair">
+          {tracking_key && (
+            <Button variant="quiet" compact aria-expanded={open === 'pasar'} onClick={() => setOpen(open ? null : 'pasar')}>Ver desde otro teléfono</Button>
+          )}
+          <Button variant="quiet" compact onClick={() => (tracking_key ? setOpen('quitar') : forget(item.key))}>Ya lo anoté</Button>
+        </div>
+      )}
+      {open === 'pasar' && tracking_key && <PassKey id={id} tracking_key={tracking_key} />}
+    </Notice>
+  );
+}
 
 function Item({ item, sending }: { item: PendingReport; sending: boolean }) {
   const [failure, setFailure] = useState('');
   const name = item.kind === 'ayuda' ? 'pedido de ayuda' : 'reporte';
-  const forget = () => void removePending(item.key).catch(() => {});
 
   /** Vuelve al formulario con lo escrito. Las fotos hay que elegirlas otra vez. La copia queda hasta que se envíe la corregida. */
   const fix = async () => {
@@ -29,15 +61,7 @@ function Item({ item, sending }: { item: PendingReport; sending: boolean }) {
     window.location.reload();
   };
 
-  if (item.sent) {
-    return (
-      <Notice tone="success" icon={Check} title={`Tu ${name} ya llegó`} live="status">
-        <p>Tu código: <strong>{item.sent.id}</strong>. Anótalo.</p>
-        {item.sent.no_photos && <p>Las fotos no se guardaron. Lo que escribiste sí llegó.</p>}
-        <div><Button variant="quiet" compact onClick={forget}>Ya lo anoté</Button></div>
-      </Notice>
-    );
-  }
+  if (item.sent) return <Arrived item={item} sent={item.sent} name={name} />;
   return (
     <Notice
       tone={item.error ? 'danger' : 'warn'}
@@ -64,9 +88,10 @@ function Item({ item, sending }: { item: PendingReport; sending: boolean }) {
   );
 }
 
-/** Lo que espera en el teléfono se ve en todas las páginas: nadie debe creer que ya llegó. */
-export default function PendingReports() {
-  const { items, sending, storageError } = usePending();
+/** Lo que espera en el teléfono se ve en todas las páginas: nadie debe creer que ya llegó. `except`: el que la página ya muestra. */
+export default function PendingReports({ except }: { except: string }) {
+  const { items: all, sending, storageError } = usePending();
+  const items = all.filter((i) => i.key !== except);
   if (!items.length && !storageError) return null;
   return (
     <section className="pub-stack" aria-label="Lo que enviaste" style={{ marginBottom: 'var(--pub-s4)' }}>

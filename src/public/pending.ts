@@ -2,14 +2,16 @@ import { useEffect, useState } from 'react';
 import type { QuickReportKind } from '../types/quickReports';
 import { SendError, sendReport } from './submit';
 import {
-  changePending, deletePending, insertPending, pendingMetadata,
+  changePending, deletePending, insertPending, insertReceipt, noteSeen, pendingMetadata,
   pendingSnapshot, readPendingRecord, REJECTED, TOO_BIG, type PendingReport,
 } from './pendingStorage';
+import { askState, receiptOf, type Receipt } from './tracking';
 
 export type { PendingReport } from './pendingStorage';
 
 const CHANGED = 'ayudaec-pendientes';
 const RETRY_MS = 30_000;
+const CHECK_MS = 5 * 60_000;
 const changed = () => window.dispatchEvent(new Event(CHANGED));
 let sending = false;
 let storageError = false;
@@ -22,13 +24,16 @@ export async function removePending(key: string): Promise<void> {
   catch (error) { storageFailed(); throw error; }
 }
 
-export async function savePending(kind: QuickReportKind, key: string, payload: Record<string, unknown>): Promise<void> {
+async function keep(insert: Promise<void>): Promise<void> {
   // Pide al navegador no borrar esta copia si le falta espacio. Puede negarse, y se guarda igual.
   void globalThis.navigator?.storage?.persist?.().catch(() => {});
-  await insertPending(kind, key, payload);
+  await insert;
   storageError = false;
   changed();
 }
+
+export const savePending = (kind: QuickReportKind, key: string, payload: Record<string, unknown>) => keep(insertPending(kind, key, payload));
+export const saveReceipt = (kind: QuickReportKind, key: string, sent: Receipt) => keep(insertReceipt(kind, key, sent));
 
 export async function readPending(key: string): Promise<Record<string, unknown>> {
   try { return (await readPendingRecord(key)).payload; }
@@ -39,11 +44,7 @@ async function sendOne(key: string): Promise<void> {
   const { item, payload } = await readPendingRecord(key);
   try {
     const result = await sendReport(payload, () => {});
-    const photos = Array.isArray(payload.photos) ? payload.photos.length : 0;
-    await changePending(item, {
-      ...pendingMetadata(item),
-      sent: { id: result.id, no_photos: photos > 0 && result.photos_saved === 0 },
-    });
+    await changePending(item, { ...pendingMetadata(item), sent: receiptOf(payload, result) });
   } catch (error) {
     if (!(error instanceof SendError)) throw error;
     if (!error.retry) await changePending(item, { ...item, error: error.tooBig ? TOO_BIG : REJECTED });
@@ -77,6 +78,22 @@ export function sendPending(): Promise<void> {
   return active;
 }
 
+let checking: Promise<void> | undefined;
+
+/** Pregunta el estado de lo que ya llegó. Sin `all`, solo de lo que lleva cinco minutos sin consultarse. */
+export function checkStates(items: PendingReport[], all: boolean): Promise<void> {
+  checking ??= Promise.all(items.map(async ({ key, sent }) => {
+    if (!sent?.tracking_key) return;
+    if (!all && sent.seen && Math.abs(Date.now() - Date.parse(sent.seen.at)) < CHECK_MS) return;
+    try {
+      const state = await askState(sent.id, sent.tracking_key);
+      await noteSeen(key, { at: new Date().toISOString(), state });
+      changed();
+    } catch { /* Queda lo último que se supo, con su hora. Se vuelve a intentar solo. */ }
+  })).then(() => { checking = undefined; });
+  return checking;
+}
+
 interface PendingState {
   items: PendingReport[];
   sending: boolean;
@@ -102,17 +119,17 @@ export function usePending(): PendingState {
         return [];
       }
     };
-    const retry = () => {
-      void read().then((items) => {
-        if (alive && !document.hidden && navigator.onLine && items.some(waiting)) {
-          void sendPending().catch(() => {});
-        }
-      });
+    const refresh = async (all: boolean) => {
+      const items = await read();
+      if (!alive || document.hidden || !navigator.onLine) return;
+      if (items.some(waiting)) void sendPending().catch(() => {});
+      void checkStates(items, all);
     };
+    const retry = () => void refresh(true);
     window.addEventListener(CHANGED, read);
     window.addEventListener('online', retry);
     document.addEventListener('visibilitychange', retry);
-    const timer = window.setInterval(retry, RETRY_MS);
+    const timer = window.setInterval(() => void refresh(false), RETRY_MS);
     retry();
     return () => {
       alive = false;

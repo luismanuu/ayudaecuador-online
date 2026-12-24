@@ -211,6 +211,7 @@ textarea.pub-input { min-height: 8rem; resize: vertical; }
 .pub-notes { display: grid; gap: var(--pub-s2); padding-left: 1.25rem; list-style: disc; }
 ol.pub-notes { gap: var(--pub-s4); padding-left: 1.5rem; list-style: decimal; }
 
+.pub-status { display: flex; gap: var(--pub-s2); align-items: center; font-weight: 750; }
 .pub-code { font-size: 2.25rem; line-height: 1.1; font-weight: 800; letter-spacing: 0.02em; user-select: all; }
 
 /* Vistas */

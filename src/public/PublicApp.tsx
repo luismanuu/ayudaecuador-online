@@ -20,12 +20,14 @@ import YaAyude from './views/YaAyude';
 const Privacy = lazy(() => import('./Privacy'));
 const Provincia = lazy(() => import('./views/Provincia'));
 const Datos = lazy(() => import('./views/Datos'));
+const Seguimiento = lazy(() => import('./views/Seguimiento'));
 const Terminos = lazy(() => import('./views/Terminos'));
 const Privacidad = lazy(() => import('./views/Privacidad'));
 
 export const PUBLIC_VIEWS = {
   '': 'Pide ayuda, dona o reporta',
   ayuda: 'Necesito ayuda',
+  seguimiento: 'Consultar un pedido',
   'donde-hay-ayuda': 'Dónde hay ayuda',
   donar: 'Quiero donar',
   reportar: 'Reportar',
@@ -72,6 +74,7 @@ export default function PublicApp({ view }: { view: PublicView }) {
   const online = useOnlineStatus();
   const near = useNear();
   const [privacy, setPrivacy] = useState(false);
+  const [shown, setShown] = useState('');
   const main = useRef<HTMLElement>(null);
   const first = useRef(true);
   const dark = prefs.theme === 'dark';
@@ -119,11 +122,12 @@ export default function PublicApp({ view }: { view: PublicView }) {
         <main className="pub-main" ref={main}>
           <div className="pub-wrap">
             {view && <a className="pub-back" href="#"><ArrowLeft size={20} aria-hidden="true" /> Inicio</a>}
-            <PendingReports />
+            <PendingReports except={shown} />
             <MapBoundary>
               {view === '' && <Home />}
-              {view === 'ayuda' && <ReportForm key="ayuda" kind="ayuda" />}
-              {view === 'reportar' && <ReportForm key="reporte" kind="reporte" />}
+              {view === 'ayuda' && <ReportForm key="ayuda" kind="ayuda" onShow={setShown} />}
+              {view === 'seguimiento' && <Suspense fallback={<p role="status">Cargando…</p>}><Seguimiento /></Suspense>}
+              {view === 'reportar' && <ReportForm key="reporte" kind="reporte" onShow={setShown} />}
               {view === 'donde-hay-ayuda' && <DondeHayAyuda near={near} />}
               {view === 'donar' && <Donar near={near} />}
               {LAYER_OF[view] && <Mapa key={view} near={near} initial={LAYER_OF[view]} />}
@@ -141,6 +145,7 @@ export default function PublicApp({ view }: { view: PublicView }) {
         <footer className="pub-footer">
           <div className="pub-wrap pub-footer__in">
             <nav aria-label="Más opciones">
+              <a className="pub-link" href="#seguimiento">Consultar un pedido</a>
               <a className="pub-link" href="#personas">Busco a una persona</a>
               <a className="pub-link" href="#provincias">Tu provincia</a>
               <a className="pub-link" href="#datos">Datos para medios e instituciones</a>

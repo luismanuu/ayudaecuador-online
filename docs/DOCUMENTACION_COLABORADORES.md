@@ -220,6 +220,10 @@ Todas las rutas viven bajo `/api/` y devuelven JSON salvo los feeds `.lnd`, `LIC
 - `GET /api/admin/lopdp/arco-requests` y `PATCH /api/admin/lopdp/arco-requests/:folio` — bandeja de solicitudes, solo `super_admin`.
 - `POST /api/public/validate-ecuador-id` — verificación de estructura Módulo 10/11 (cédula/RUC).
 
+### 6.2.1 Estado de un pedido de ayuda
+- `POST /api/v1/quick-reports` acepta `tracking_key` en los pedidos de ayuda: 16 caracteres al azar que crea el teléfono (`TRACKING_KEY` en `src/types/quickReports.ts`). El servidor guarda solo su huella SHA-256, que no sale en ninguna respuesta, tampoco hacia el panel. Una clave con otro formato se ignora: el pedido entra igual.
+- `POST /api/v1/quick-reports/status` con `{ "id", "tracking_key" }` devuelve `{ "status", "changed_at" }`. Sin sesión, 60 consultas por minuto y por IP. El 404 es idéntico si el código o la clave no coinciden, o si el pedido se archivó, se borró o no tiene clave. La clave va siempre en el cuerpo, nunca en la dirección.
+
 ### 6.3 Donaciones y seguimiento QR
 - `POST /api/v1/donations/match` filtra por provincia de destino y categoría. Una categoría desconocida devuelve 422. Solo los pedidos vigentes reciben puntos por urgencia y alertas de su zona. Al vencer `last_confirmed_at + ttl_hours` se pide reconfirmar antes de salir.
 - `accepted_types` y `accepted_items` describen lo que recibe un punto. `needs` contiene los pedidos publicados. Una lista vacía indica que falta un pedido confirmado. El directorio permite buscar por categoría de recepción y el filtro de urgencia exige un pedido de esa misma categoría.
@@ -333,7 +337,7 @@ Si las pruebas no pasan, el cambio no se aprueba. No se saltan ni se debilitan: 
 ### Ideas prioritarias donde buscamos ayuda
 
 - **Base de datos**: pasar los archivos JSON a una base de datos manteniendo la misma interfaz de cada módulo.
-- **Modo sin conexión (PWA)**: la consulta funciona con lo cargado antes. Los pedidos y reportes sin confirmar se guardan cifrados en IndexedDB y no vencen: solo se borran al confirmar la entrega o si la persona los borra. Los reintentos requieren la página abierta. El código de un envío entregado queda hasta que la persona pulsa «Ya lo anoté». El servidor reconoce la clave de cada envío sin límite de tiempo, también si el pedido ya se borró. Los registros de la versión anterior (base `ayudaec-pendientes`, versión 1) se cifran al abrir y se envían igual.
+- **Modo sin conexión (PWA)**: la consulta funciona con lo cargado antes. Los pedidos y reportes sin confirmar se guardan cifrados en IndexedDB y no vencen: solo se borran al confirmar la entrega o si la persona los borra. Los reintentos requieren la página abierta. De un envío entregado quedan el código y, si es un pedido de ayuda, su clave de consulta y el último estado, hasta que la persona pulsa «Ya lo anoté». El servidor reconoce la clave de cada envío sin límite de tiempo, también si el pedido ya se borró. Los registros de la versión anterior (base `ayudaec-pendientes`, versión 1) se cifran al abrir y se envían igual.
 - **Accesibilidad y lenguas del Ecuador**: mejora continua con lectores de pantalla y futuras traducciones comunitarias (ej. kichwa).
 - **Conectores comunitarios**: plantillas listas para importar en n8n, Telegram bots informativos de solo lectura y capas GIS cantonales.
 - **Pruebas automatizadas**: más guiones para las herramientas técnicas del panel (IA, permisos sin conexión, red entre entidades) y para otros navegadores.

@@ -5,9 +5,11 @@ import {
   MAX_PHOTOS,
   QUICK_TOPICS,
   topicLabel,
+  TRACKING_KEY,
   type QuickReport,
   type QuickReportKind,
   type QuickReportStatus,
+  type RequestState,
 } from '../src/types/quickReports.ts';
 import { UnreadableFileError } from './atRest.ts';
 import { readConsent } from './consent.ts';
@@ -18,8 +20,12 @@ import { decodePhoto, EXTENSION, privateFiles as storage, readRecord } from './p
 
 const STATUSES = new Set<QuickReportStatus>(['nuevo', 'en_atencion', 'resuelto']);
 
-const reports = new Map<string, QuickReport>();
-const inFlight = new Map<string, Promise<QuickReport>>();
+/** Lo que se guarda. La huella de la clave de consulta no sale nunca de este archivo, tampoco hacia el panel. */
+type StoredReport = QuickReport & { tracking_hash?: string };
+const forTeam = ({ tracking_hash: _hash, ...report }: StoredReport): QuickReport => report;
+
+const reports = new Map<string, StoredReport>();
+const inFlight = new Map<string, Promise<StoredReport>>();
 let loading: Promise<void> | null = null;
 /** Clave de envío → código de lo que se borró a pedido de la persona: un teléfono que vuelve a enviar tarde no lo crea otra vez. */
 const erased = new Map<string, string>();
@@ -34,7 +40,7 @@ function ensureLoaded(): Promise<void> {
     let lost = 0;
     const keys = (await storage.list('reports')).filter((k) => k.endsWith('.json'));
     for (let i = 0; i < keys.length; i += 20) {
-      const records = await Promise.all(keys.slice(i, i + 20).map((k) => readRecord<QuickReport>(k).catch((err: Error) => {
+      const records = await Promise.all(keys.slice(i, i + 20).map((k) => readRecord<StoredReport>(k).catch((err: Error) => {
         if (!(err instanceof UnreadableFileError)) throw err;
         console.error('[quick-reports]', err.message);
         lost += 1;
@@ -58,7 +64,7 @@ function ensureLoaded(): Promise<void> {
   return loading;
 }
 
-async function save(report: QuickReport): Promise<void> {
+async function save(report: StoredReport): Promise<void> {
   await storage.put(recordKey(report.id), Buffer.from(JSON.stringify(report)));
   reports.set(report.id, report);
 }
@@ -70,7 +76,7 @@ function inTurn<T>(task: () => Promise<T>): Promise<T> {
   turn = run.catch(() => undefined);
   return run;
 }
-function change(id: string, by: string, edit: (r: QuickReport) => { set: Partial<QuickReport>; action: NonNullable<QuickReport['history']>[number]['action'] } | null): Promise<QuickReport | null> {
+function change(id: string, by: string, edit: (r: QuickReport) => { set: Partial<QuickReport>; action: NonNullable<QuickReport['history']>[number]['action'] } | null): Promise<StoredReport | null> {
   return inTurn(async () => {
     const current = reports.get(id);
     const next = current && edit(current);
@@ -82,7 +88,20 @@ function change(id: string, by: string, edit: (r: QuickReport) => { set: Partial
   });
 }
 
-type Draft = Omit<QuickReport, 'archived_at' | 'history' | 'id' | 'photos' | 'status' | 'published_code' | 'created_at' | 'updated_at'>;
+type Draft = Omit<StoredReport, 'archived_at' | 'history' | 'id' | 'photos' | 'status' | 'published_code' | 'created_at' | 'updated_at'>;
+
+const trackingHash = (key: unknown): string | undefined =>
+  (typeof key === 'string' && TRACKING_KEY.test(key) ? crypto.createHash('sha256').update(key).digest('hex') : undefined);
+const NO_HASH = '0'.repeat(64);
+
+/** Solo con la clave del pedido. En cualquier otro caso responde lo mismo: nadie averigua si un código existe o se archivó. */
+function trackedState(report: StoredReport | undefined, hash: string | undefined): RequestState | null {
+  const same = crypto.timingSafeEqual(Buffer.from(report?.tracking_hash ?? NO_HASH, 'hex'), Buffer.from(hash ?? NO_HASH, 'hex'));
+  if (!same || !hash || !report || report.archived_at) return null;
+  // Archivar y recuperar también mueven updated_at, pero no cambian el estado.
+  const last = report.history?.filter((h) => STATUSES.has(h.action as QuickReportStatus)).at(-1);
+  return { status: report.status, changed_at: last?.at ?? report.created_at };
+}
 
 function parseBody(raw: unknown): { error: string } | { draft: Draft; photos: { body: Buffer; type: string }[] } {
   const body = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -139,6 +158,7 @@ function parseBody(raw: unknown): { error: string } | { draft: Draft; photos: { 
   const written = Date.parse(text('written_at', 40));
   const age = Date.now() - written;
   const late = age > 5 * 60_000 && age < 366 * 86_400_000;
+  const tracking_hash = kind === 'ayuda' ? trackingHash(body.tracking_key) : undefined;
 
   return {
     draft: {
@@ -146,6 +166,7 @@ function parseBody(raw: unknown): { error: string } | { draft: Draft; photos: { 
       kind, topic, details, phone, province, place, latitude, longitude,
       consent: readConsent(body),
       ...(late && { written_at: new Date(written).toISOString() }),
+      ...(tracking_hash && { tracking_hash }),
     },
     photos,
   };
@@ -164,7 +185,7 @@ function photosAllowed(ip: string, count: number): boolean {
   return ok;
 }
 
-async function createReport(draft: Draft, photos: { body: Buffer; type: string }[]): Promise<QuickReport> {
+async function createReport(draft: Draft, photos: { body: Buffer; type: string }[]): Promise<StoredReport> {
   const id = `AY-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
   const stored = await Promise.all(
     photos.map(async (photo, i) => {
@@ -174,7 +195,7 @@ async function createReport(draft: Draft, photos: { body: Buffer; type: string }
     })
   );
   const now = new Date().toISOString();
-  const report: QuickReport = {
+  const report: StoredReport = {
     ...draft, id, photos: stored, status: 'nuevo', published_code: null, created_at: now, updated_at: now,
   };
   await save(report);
@@ -185,6 +206,19 @@ function storageError(res: Response, err: unknown): void {
   console.error('[quick-reports]', (err as Error).message);
   res.status(503).json({ error: 'No pudimos guardar o leer los datos. Intenta otra vez en un momento.' });
 }
+
+/** Lo único que puede preguntar quien pidió ayuda. El código y la clave van en el cuerpo: no quedan en la dirección ni en los registros. */
+export const quickReportStatus: RequestHandler = async (req, res) => {
+  const { id, tracking_key } = (req.body ?? {}) as Record<string, unknown>;
+  try {
+    await ensureLoaded();
+    const state = trackedState(reports.get(id as string), trackingHash(tracking_key));
+    if (state) res.json(state);
+    else res.status(404).json({ error: 'No hay un pedido con ese código y esa clave.' });
+  } catch (err) {
+    storageError(res, err);
+  }
+};
 
 const INTAKE_CATEGORY: Record<string, string> = { via_cerrada: 'via', puente: 'via', deslizamiento: 'via' };
 
@@ -199,11 +233,15 @@ export function createQuickReportsRouter(submitLimiter: RequestHandler): Router 
       return;
     }
     const key = parsed.draft.idempotency_key;
+    const received = (report: StoredReport) => {
+      const state = trackedState(report, parsed.draft.tracking_hash);
+      return { id: report.id, photos_saved: report.photos.length, ...(state && { state }) };
+    };
     try {
       await ensureLoaded();
       const existing = key ? [...reports.values()].find((r) => r.idempotency_key === key) : undefined;
       if (existing) {
-        res.json({ id: existing.id, photos_saved: existing.photos.length });
+        res.json(received(existing));
         return;
       }
       const gone = key && erased.get(key);
@@ -225,7 +263,7 @@ export function createQuickReportsRouter(submitLimiter: RequestHandler): Router 
         }
       }
       const report = await pending;
-      res.status(201).json({ id: report.id, photos_saved: report.photos.length });
+      res.status(201).json(received(report));
     } catch (err) {
       storageError(res, err);
     }
@@ -244,7 +282,7 @@ export function createQuickReportsRouter(submitLimiter: RequestHandler): Router 
     try {
       await ensureLoaded();
       const items = [...reports.values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
-      res.json({ count: items.length, unreadable, reports: items });
+      res.json({ count: items.length, unreadable, reports: items.map(forTeam) });
     } catch (err) {
       storageError(res, err);
     }
@@ -301,7 +339,7 @@ export function createQuickReportsRouter(submitLimiter: RequestHandler): Router 
           : { set: { archived_at: null }, action: 'recuperado' };
       });
       if (!report) res.status(404).json({ error: 'Reporte no encontrado.' });
-      else res.json({ report });
+      else res.json({ report: forTeam(report) });
     } catch (err) {
       storageError(res, err);
     }

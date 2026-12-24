@@ -13,16 +13,21 @@ Qué puede hacer cada persona y dónde está en la app. Para temas técnicos, le
 | Saber qué llevar y a dónde | **Quiero donar**. En la portada, **Lo que piden los centros** |
 | Avisar de una vía cerrada, una inundación o un daño | **Reportar** |
 | Ver vías, albergues, alertas y centros | **Ver el mapa de la emergencia** |
+| Saber cómo va mi pedido | Arriba en cualquier página, en el teléfono que lo envió. Desde otro, **Consultar un pedido**, al final de la página |
 | Buscar a una persona o mascota | **Busco a una persona**, al final de la página |
 | Contar que ayudé, con una foto | **Contar que ayudé** |
 | Registrar un centro de acopio | **Panel de información** → Centros y mapa → **Registrar un centro** |
 
 - Los pedidos de ayuda son privados: solo los ven coordinación y administración.
-- Al enviar un pedido sale un código. Sirve para identificarlo si hablas con el equipo. Todavía no se puede consultar el estado en la app.
+- Al enviar un pedido sale un código. Sirve para identificarlo si hablas con el equipo.
+- El teléfono que envió el pedido muestra su estado sin escribir nada: **Recibido**, **En atención** o **Resuelto**, con la hora del último cambio. Sin señal muestra lo último que supo, y se actualiza cuando vuelve.
+- El estado lo pone el equipo. No significa que la ayuda va en camino.
+- Para verlo desde otro teléfono, pulsa **Ver desde otro teléfono** y comparte el código y la clave. Quien tenga los dos ve solo el estado. Nadie puede recuperar una clave perdida.
+- Los pedidos enviados antes de que existiera esta consulta no tienen clave: su estado no se ve en la app.
 - Si pierdes la señal al enviar, una copia del pedido y sus fotos queda cifrada en tu teléfono. No tienes que hacer nada para guardarla. Verás «Falta confirmar la entrega».
 - Se envía al volver la señal, **con la página abierta**. Si la cierras, vuelve a abrirla en el mismo navegador, aunque hayan pasado días: lo que falta enviar no vence. No borres los datos del navegador, porque también borras esa copia.
 - Cualquiera que use ese navegador puede abrir la copia. Si compartes el teléfono, puedes borrarla en el mismo aviso.
-- Pulsa **Borrar** y confirma para detener los reintentos. Si aparece un código, el equipo ya recibió el envío. Anótalo. Queda a la vista hasta que pulses **Ya lo anoté**.
+- Pulsa **Borrar** y confirma para detener los reintentos. Si aparece un código, el equipo ya recibió el envío. Anótalo. Queda a la vista hasta que pulses **Ya lo anoté**. Si el pedido tiene clave, pide confirmar, porque también se borra.
 
 ### Registrar un centro
 
@@ -70,8 +75,8 @@ La portada se actualiza cada dos minutos.
 
 1. Empieza en **Por atender**: muestra lo que espera una decisión.
 2. Revisa primero **Reportes → Pedidos de ayuda**. La campana de arriba muestra cuántos siguen sin atender y avisa cuando llega otro, desde cualquier sección. Solo funciona con el panel abierto: túrnense para que siempre haya alguien.
-3. Al atender un pedido, cambia su estado para que nadie lo repita. El historial muestra quién hizo cada cambio.
-   - Los falsos o repetidos se **archivan**: salen de la bandeja, pero se conservan y se pueden recuperar.
+3. Al atender un pedido, cambia su estado para que nadie lo repita. El historial muestra quién hizo cada cambio. **Quien lo pidió ve el estado y su hora**, no quién lo cambió: pon **En atención** solo cuando alguien ya se ocupa.
+   - Los falsos o repetidos se **archivan**: salen de la bandeja, pero se conservan y se pueden recuperar. Quien lo pidió deja de ver el estado.
 4. Para aprobar un centro, abre **Centros y mapa → Por aprobar**, llama al contacto y comprueba el punto en el mapa. Si dice ser una institución pública, llama a su número oficial.
 5. Para asignar un gestor, abre **Actualizar un centro**, elige el centro y busca **Quién lo gestiona**.
 6. En **Actualizar un centro → Qué entrega a la gente** publicas a dónde puede ir quien necesita agua, comida, salud o techo. Antes de publicarlo, confirma con el lugar qué da y a qué hora. No escribas teléfonos ni nombres.
