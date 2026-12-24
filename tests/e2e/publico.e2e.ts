@@ -3,7 +3,7 @@ import { expect, test } from './soporte/base.ts';
 import { CENTRO, crearCentro, llenarPedido, NOMBRE_CENTRO, pedidos, PRIVADO, publicarAyuda, subirFoto } from './soporte/datos.ts';
 
 const PAGINAS = {
-  '': '¿Qué necesitas?', ayuda: 'Necesito ayuda', 'donde-hay-ayuda': 'Dónde hay ayuda', donar: 'Quiero donar', reportar: 'Reportar', mapa: 'Mapa de la emergencia', datos: 'Datos de la emergencia',
+  '': '¿Qué necesitas?', ayuda: 'Necesito ayuda', seguimiento: 'Consultar un pedido', 'donde-hay-ayuda': 'Dónde hay ayuda', donar: 'Quiero donar', reportar: 'Reportar', mapa: 'Mapa de la emergencia', datos: 'Datos de la emergencia',
   vias: 'Mapa de la emergencia', albergues: 'Mapa de la emergencia', alertas: 'Mapa de la emergencia', necesidades: 'Mapa de la emergencia',
   provincias: 'Tu provincia', 'ya-ayude': 'Ya ayudé', muro: 'Así estamos ayudando', 'quienes-somos': /./, terminos: 'Términos de uso', privacidad: 'Política de privacidad',
 } as const;
@@ -403,4 +403,89 @@ test('PUB-17 · Saber cómo funciona «Dónde hay ayuda»', async ({ page, app, 
   await agregar.getByRole('link', { name: 'Registrar mi centro' }).click();
   await expect(page.getByRole('heading', { name: 'Registrar un centro' })).toBeVisible();
   await expect(page.getByLabel('Nombre del centro')).toBeVisible();
+});
+
+test('PUB-20 · Saber cómo va un pedido', async ({ page, context, app, abrir, otraPersona, vigilante }) => {
+  // Otra clave, o un pedido archivado: el servidor responde lo mismo y la prueba lo provoca a propósito.
+  vigilante.permitir(/^404 POST \/api\/v1\/quick-reports\/status$/);
+  const direcciones: string[] = [];
+  const otra = await otraPersona();
+  for (const p of [page, otra]) p.on('request', (r) => direcciones.push(r.url()));
+  const aviso = page.getByRole('region', { name: 'Lo que enviaste' });
+  const cambiar = async (cambio: object) => expect((await app.api('PATCH', `/api/v1/quick-reports/${codigo}`, { rol: 'coordinator', body: cambio })).status).toBe(200);
+  /** Un navegador sin menú para compartir copia el texto; uno que lo tiene recibe el mismo texto. */
+  const compartir = (menu: boolean) => page.evaluate((hay) => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: hay ? async (d: { text: string }) => { document.title = d.text; } : undefined });
+  }, menu);
+
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await abrir('ayuda');
+  await compartir(false);
+  await llenarPedido(page, PRIVADO.detalle);
+  await page.getByRole('button', { name: 'Pedir ayuda' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Guardamos tu pedido' })).toBeVisible();
+  const codigo = (await page.locator('.pub-code').innerText()).trim();
+  const principal = page.getByRole('main');
+  await expect(principal).toContainText('Estado: Recibido');
+  await expect(principal).toContainText('El estado lo pone el equipo. No significa que la ayuda va en camino.');
+  await principal.getByRole('button', { name: 'Ver desde otro teléfono' }).click();
+  await principal.getByRole('button', { name: 'Copiar' }).click();
+  await expect(principal).toContainText('Copiado.');
+  const texto = await page.evaluate(() => navigator.clipboard.readText());
+  expect(texto).toContain(`${app.url}/#seguimiento`);
+  expect(texto).toContain(codigo);
+  const clave = /Clave: ((?:[A-Z2-9]{4}-){3}[A-Z2-9]{4})$/.exec(texto)![1];
+  await expect(principal).toContainText(clave);
+
+  // El equipo lo atiende. En este teléfono se ve sin escribir nada.
+  await cambiar({ status: 'en_atencion' });
+  await abrir();
+  await expect(aviso).toContainText('Estado: En atención');
+  await expect(aviso).toContainText(/Último cambio: \d+/);
+  await expect(aviso).toContainText('No significa que la ayuda va en camino. Si hay peligro, llama al 911.');
+  await expect(page.getByRole('banner').getByRole('link', { name: /911/ })).toBeInViewport();
+  await compartir(true);
+  await aviso.getByRole('button', { name: 'Ver desde otro teléfono' }).click();
+  await aviso.getByRole('button', { name: 'Compartir' }).click();
+  await expect.poll(() => page.title()).toContain(clave);
+
+  // En otro teléfono, a mano: con espacios, minúsculas o guiones da igual.
+  await abrir('', otra);
+  await otra.getByRole('contentinfo').getByRole('link', { name: 'Consultar un pedido' }).click();
+  await expect(otra.getByRole('heading', { level: 1, name: 'Consultar un pedido' })).toBeVisible();
+  const consultar = otra.getByRole('button', { name: 'Consultar', exact: true });
+  await consultar.click();
+  await expect(otra.getByLabel('Código', { exact: true })).toBeFocused();
+  await expect(otra.getByText('Revisa la clave: tiene 16 letras o números.')).toBeVisible();
+  await otra.getByLabel('Código', { exact: true }).fill(codigo.toLowerCase());
+  await otra.getByLabel('Clave', { exact: true }).fill('AAAA-AAAA-AAAA-AAAA');
+  await consultar.click();
+  await expect(otra.getByText('No encontramos ese pedido')).toBeVisible();
+  await otra.getByLabel('Clave', { exact: true }).fill(` ${clave.toLowerCase().replaceAll('-', ' ')} `);
+  await consultar.click();
+  await expect(otra.getByRole('main')).toContainText('Estado: En atención');
+  await expect(otra.getByRole('main')).not.toContainText(PRIVADO.detalle);
+  await expect(otra.getByRole('main')).not.toContainText(PRIVADO.telefono);
+  await otra.reload();
+  await expect(otra.getByLabel('Clave', { exact: true })).toHaveValue('');
+  await expect(otra.getByRole('region', { name: 'Lo que enviaste' })).toBeHidden();
+
+  await cambiar({ status: 'resuelto' });
+  await abrir();
+  await expect(aviso).toContainText('Estado: Resuelto');
+  await expect(aviso).toContainText('Si todavía necesitas ayuda, haz un pedido nuevo.');
+  await cambiar({ archived: true });
+  await abrir();
+  await expect(aviso).toContainText('Ya no podemos mostrar el estado de este pedido.');
+
+  await aviso.getByRole('button', { name: 'Ya lo anoté' }).click();
+  await aviso.getByRole('button', { name: 'No quitar' }).click();
+  await expect(aviso).toContainText(codigo);
+  await aviso.getByRole('button', { name: 'Ya lo anoté' }).click();
+  await aviso.getByRole('button', { name: 'Sí, quitar' }).click();
+  await expect(aviso).toBeHidden();
+  await abrir();
+  await expect(aviso).toBeHidden();
+  expect(direcciones.some((d) => d.includes('/quick-reports/status')), 'sí hubo consultas').toBe(true);
+  expect(direcciones.filter((d) => d.includes(clave) || d.includes(clave.replaceAll('-', ''))), 'la clave no va en ninguna dirección').toEqual([]);
 });

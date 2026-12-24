@@ -6,7 +6,7 @@ Con un teléfono que pierde la señal. Cómo se usan: [README](README.md).
 
 - **Rol:** visitante
 - **Pasos:** abrir «Necesito ayuda», cortar la conexión, llenar y enviar. Recuperar la señal.
-- **Resultado esperado:** se guarda solo, sin pedir permiso aparte. Sale «Lo guardamos en tu teléfono». El resultado y el aviso dicen que una copia quedó en este teléfono, que se enviará al volver la señal y que cualquiera que use este navegador puede abrirla, con «Borrar» al lado. Al volver la señal se envía solo y muestra su código. El equipo recibe un pedido, con la hora en que se guardó.
+- **Resultado esperado:** se guarda solo, sin pedir permiso aparte. Sale «Lo guardamos en tu teléfono». El resultado y el aviso dicen que una copia quedó en este teléfono, que se enviará al volver la señal y que cualquiera que use este navegador puede abrirla, con «Borrar» al lado. Al volver la señal se envía solo y muestra su código y su estado. El equipo recibe un pedido, con la hora en que se guardó.
 
 ## SIN-02 · No se duplican pedidos
 
@@ -24,7 +24,7 @@ Con un teléfono que pierde la señal. Cómo se usan: [README](README.md).
 
 - **Rol:** visitante y coordinación
 - **Pasos:** enviar un pedido sin señal y cerrar la página. Cinco días después, abrirla todavía sin señal. Recuperar la señal.
-- **Resultado esperado:** el aviso sigue ahí. Al volver la señal el pedido llega una sola vez. El equipo ve en la fila cuándo llegó y cuándo se escribió. En el teléfono solo queda el código, hasta que la persona pulsa «Ya lo anoté».
+- **Resultado esperado:** el aviso sigue ahí. Al volver la señal el pedido llega una sola vez. El equipo ve en la fila cuándo llegó y cuándo se escribió. En el teléfono solo quedan el código, la clave y el último estado, hasta que la persona pulsa «Ya lo anoté» y confirma.
 
 ## SIN-05 · Abrir la web sin señal
 
@@ -42,7 +42,7 @@ Con un teléfono que pierde la señal. Cómo se usan: [README](README.md).
 
 - **Rol:** visitante
 - **Pasos:** en un navegador sin espacio, enviar un pedido y perder la respuesta después de que el servidor lo recibió. Intentar otra vez.
-- **Resultado esperado:** dice que no se pudo enviar ni guardar y pide no cerrar la página. No se pierde lo escrito. Al intentar otra vez, el equipo lo ve una sola vez.
+- **Resultado esperado:** dice que no se pudo enviar ni guardar y pide no cerrar la página. No se pierde lo escrito. Al intentar otra vez, el equipo lo ve una sola vez. Como tampoco pudo guardar la clave de consulta, la muestra y pide anotarla.
 
 ## SIN-17 · Corregir un pedido rechazado
 
@@ -55,6 +55,18 @@ Con un teléfono que pierde la señal. Cómo se usan: [README](README.md).
 - **Rol:** visitante y coordinación
 - **Pasos:** atrasar dos días el reloj del teléfono. Con señal, enviar un pedido y verlo en el panel.
 - **Resultado esperado:** la fila muestra solo cuándo llegó. No dice que se escribió antes ni que estuvo sin señal.
+
+## SIN-19 · El último estado se ve sin señal
+
+- **Rol:** visitante y coordinación
+- **Pasos:** enviar un pedido con señal y volver al inicio. Cortar la conexión. Coordinación lo pasa a «En atención». Volver a abrir la web. Recuperar la señal.
+- **Resultado esperado:** sin señal sale el último estado que se conoció, con la hora en que se consultó. Al volver la señal cambia solo a «En atención».
+
+## SIN-20 · Un pedido de antes no tiene clave
+
+- **Rol:** visitante
+- **Pasos:** con el código de un pedido enviado por la versión anterior, abrir la web.
+- **Resultado esperado:** el código sigue ahí. Dice que el equipo lo recibió y que es de antes de que se pudiera consultar el estado. No sale como un error. «Ya lo anoté» lo quita.
 
 ## SIN-10 · Ver dónde hay ayuda sin señal
 

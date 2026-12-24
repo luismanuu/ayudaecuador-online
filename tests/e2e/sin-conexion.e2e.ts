@@ -4,6 +4,11 @@ import { crearCentro, llenarPedido, NOMBRE_CENTRO, pedidos, PRIVADO, publicarAyu
 const espera = (page: Page) => page.getByRole('region', { name: 'Lo que enviaste' });
 const resultado = (page: Page) => page.locator('.pub-prose').filter({ has: page.getByRole('heading', { level: 1 }) });
 const ENVIOS = '**/api/v1/quick-reports';
+/** Quita el aviso de un pedido con clave: pide confirmar, porque la clave solo está en este teléfono. */
+async function quitarAviso(page: Page) {
+  await espera(page).getByRole('button', { name: 'Ya lo anoté' }).click();
+  await espera(page).getByRole('button', { name: 'Sí, quitar' }).click();
+}
 
 /** Lo que hay de verdad en el teléfono, sin pasar por la app. */
 const enElTelefono = (page: Page) => page.evaluate(() => new Promise<Record<string, unknown>[]>((resolve, reject) => {
@@ -50,9 +55,10 @@ test('SIN-01 · Un pedido sin señal espera y sale solo', async ({ page, context
   const [pedido, ...otros] = await pedidos(app);
   expect(otros).toHaveLength(0);
   await expect(espera(page)).toContainText(pedido.id);
+  await expect(espera(page)).toContainText('Estado: Recibido');
   expect(pedido).toMatchObject({ details: PRIVADO.detalle, phone: PRIVADO.telefono });
   expect(Math.abs(Date.parse(pedido.written_at) - escrito), 'el equipo ve cuándo se escribió').toBeLessThan(60_000);
-  await espera(page).getByRole('button', { name: 'Ya lo anoté' }).click();
+  await quitarAviso(page);
   await expect(espera(page)).toBeHidden();
 });
 
@@ -88,7 +94,7 @@ test('SIN-02 · No se duplican pedidos', async ({ page, app, abrir }) => {
   for (const enviado of enviados.slice(1)) {
     expect(enviado).toMatchObject({ idempotency_key: enviados[0].idempotency_key, written_at: enviados[1].written_at });
   }
-  await espera(page).getByRole('button', { name: 'Ya lo anoté' }).click();
+  await quitarAviso(page);
 
   await abrir();
   await abrir('ayuda');
@@ -173,6 +179,9 @@ test('SIN-16 · El teléfono no puede guardar la copia', async ({ page, app, abr
   await page.getByRole('button', { name: 'Intentar otra vez' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Guardamos tu pedido' })).toBeVisible();
   expect(await pedidos(app), 'el segundo intento usa la misma clave').toHaveLength(1);
+  // Tampoco puede guardar la clave de consulta: la muestra para anotarla.
+  await expect(page.getByRole('alert').filter({ hasText: 'Este teléfono no pudo guardar la clave' })).toBeVisible();
+  await expect(page.getByRole('main')).toContainText(/Clave: ([A-Z2-9]{4}-){3}[A-Z2-9]{4}/);
 });
 
 test('SIN-17 · Corregir un pedido rechazado', async ({ page, context, app, abrir, vigilante }) => {
@@ -217,6 +226,30 @@ test('SIN-18 · Un pedido con señal no parece atrasado', async ({ page, app, ab
   await expect(fila).not.toContainText(/escrito el|Se escribió el/);
 });
 
+test('SIN-20 · Un pedido de antes no tiene clave', async ({ page, abrir }) => {
+  const consultas: string[] = [];
+  page.on('request', (r) => { if (r.url().endsWith('/status')) consultas.push(r.url()); });
+  await abrir();
+  // Lo que dejaba la versión anterior de un pedido que ya llegó.
+  await page.evaluate((item) => new Promise<void>((resolve, reject) => {
+    const abrirla = indexedDB.open('ayudaec-pendientes', 2);
+    abrirla.onerror = () => reject(abrirla.error);
+    abrirla.onsuccess = () => {
+      const tx = abrirla.result.transaction('pedidos', 'readwrite');
+      tx.objectStore('pedidos').put(item);
+      tx.oncomplete = () => { abrirla.result.close(); resolve(); };
+    };
+  }), { key: 'de-antes', kind: 'ayuda', saved_at: new Date().toISOString(), sent: { id: 'AY-0A1B2C3D', no_photos: false } });
+  await abrir();
+  await expect(espera(page)).toContainText('AY-0A1B2C3D');
+  await expect(espera(page)).toContainText('Es de antes de que se pudiera consultar el estado. El equipo lo recibió');
+  await expect(espera(page)).not.toContainText('Estado:');
+  await expect(espera(page).getByRole('button', { name: 'Ver desde otro teléfono' })).toHaveCount(0);
+  await espera(page).getByRole('button', { name: 'Ya lo anoté' }).click();
+  await expect(espera(page)).toBeHidden();
+  expect(consultas).toEqual([]);
+});
+
 test.describe('con la app instalada en el teléfono', () => {
   test.use({ serviceWorkers: 'allow' });
 
@@ -229,6 +262,28 @@ test.describe('con la app instalada en el teléfono', () => {
     await expect(page.getByText('Sin conexión. Ves lo último que se guardó.')).toBeVisible();
     await page.getByRole('navigation', { name: 'Qué quieres hacer' }).getByRole('link', { name: /^Necesito ayuda/ }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Necesito ayuda' })).toBeVisible();
+  });
+
+  test('SIN-19 · El último estado se ve sin señal', async ({ page, context, app, abrir }) => {
+    await abrir('ayuda');
+    await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+    await llenarPedido(page, PRIVADO.detalle);
+    await page.getByRole('button', { name: 'Pedir ayuda' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Guardamos tu pedido' })).toBeVisible();
+    await page.getByRole('link', { name: 'Volver al inicio' }).click();
+    await expect(espera(page)).toContainText('Estado: Recibido');
+
+    await context.setOffline(true);
+    const [{ id }] = await pedidos(app);
+    expect((await app.api('PATCH', `/api/v1/quick-reports/${id}`, { rol: 'coordinator', body: { status: 'en_atencion' } })).status).toBe(200);
+    await page.reload();
+    await expect(page.getByText('Sin conexión. Ves lo último que se guardó.')).toBeVisible();
+    await expect(espera(page)).toContainText('Estado: Recibido');
+    await expect(espera(page)).toContainText(/Lo consultamos el \d+/);
+
+    // Al volver la señal cambia solo, sin recargar.
+    await context.setOffline(false);
+    await expect(espera(page)).toContainText('Estado: En atención');
   });
 
   test('SIN-04 · El pedido sigue ahí días después', async ({ page, context, app, abrir, entrar, otraPersona }) => {
@@ -259,7 +314,7 @@ test.describe('con la app instalada en el teléfono', () => {
     await context.clock.setSystemTime(Date.now() + 3 * 86_400_000);
     await abrir('', nueva);
     await expect(espera(nueva)).toContainText(pedido.id);
-    await espera(nueva).getByRole('button', { name: 'Ya lo anoté' }).click();
+    await quitarAviso(nueva);
     await expect(espera(nueva)).toBeHidden();
     expect(await enElTelefono(nueva)).toEqual([]);
 

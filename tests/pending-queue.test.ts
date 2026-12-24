@@ -6,18 +6,20 @@ import path from 'node:path';
 import { after, before, describe, it, mock } from 'node:test';
 import express from 'express';
 import { openPending, pendingSnapshot, type StoredPending } from '../src/public/pendingStorage';
+import { newTrackingKey } from '../src/public/tracking';
 import { memoryDatabase } from './memory-database';
 import { curatorTokenHeader, sha256Hex, TEST_ADMIN_TOKEN } from './helpers';
 
 /**
  * Cola de envíos contra el servidor real: un teléfono con dos pestañas, señal que va y viene, falta de espacio,
  * cierres a media escritura y saltos de hasta 30 días. Pase lo que pase:
- * lo que falta enviar sigue en el teléfono, lo borrado no sale, y el equipo nunca recibe dos veces lo mismo.
+ * lo que falta enviar sigue en el teléfono, lo borrado no sale, el equipo nunca recibe dos veces lo mismo,
+ * y el estado que muestra el teléfono es el del servidor o el último que se supo.
  */
 const DAY = 86_400_000;
 const START = Date.parse('2026-12-23T12:00:00Z');
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-type Payload = Record<string, unknown> & { idempotency_key: string; written_at: string; phone: string };
+type Payload = Record<string, unknown> & { tracking_key?: string; idempotency_key: string; written_at: string; phone: string };
 type Net = 'ok' | 'sin señal' | 'respuesta perdida' | 'ocupado';
 type Tab = typeof import('../src/public/pending');
 
@@ -37,8 +39,9 @@ describe('cola de envíos contra el servidor real', { timeout: 120_000 }, () => 
   let dir: string;
   let url: string;
   let close: () => Promise<unknown>;
-  const globals = ['indexedDB', 'window', 'XMLHttpRequest', 'crypto'].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+  const globals = ['indexedDB', 'window', 'XMLHttpRequest', 'crypto', 'fetch'].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
   const realCrypto = globalThis.crypto;
+  const realFetch = globalThis.fetch;
   const setGlobal = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { configurable: true, value });
   const admin = curatorTokenHeader(TEST_ADMIN_TOKEN);
   const team = async (method: string, route = '', body?: unknown) =>
@@ -48,9 +51,10 @@ describe('cola de envíos contra el servidor real', { timeout: 120_000 }, () => 
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ayudaec-cola-'));
     Object.assign(process.env, { UPLOADS_DIR: dir, PERSISTENCE_DIR: '', CURATOR_TOKENS: `super_admin:${sha256Hex(TEST_ADMIN_TOKEN)}` });
     // El almacenamiento del servidor lee su carpeta al cargarse.
-    const { createQuickReportsRouter } = await import('../server/quickReports');
+    const { createQuickReportsRouter, quickReportStatus } = await import('../server/quickReports');
     const app = express();
     app.use(express.json({ limit: '10mb' }));
+    app.post('/api/v1/quick-reports/status', quickReportStatus);
     app.use('/api/v1/quick-reports', createQuickReportsRouter((_req, _res, next) => next()));
     const server = app.listen(0, '127.0.0.1');
     await new Promise((resolve) => server.once('listening', resolve));
@@ -92,6 +96,9 @@ describe('cola de envíos contra el servidor real', { timeout: 120_000 }, () => 
       /** Códigos que dio el servidor para cada clave. Más de uno es un duplicado. */
       const codes = new Map<string, Set<string>>();
       const sentAfterDelete: string[] = [];
+      /** Clave de consulta de cada envío y lo que el equipo hizo con él. Sin nada anotado, sigue «nuevo»; `null`, borrado. */
+      const trackingKeys = new Map<string, string | undefined>();
+      const byTeam = new Map<string, string | null>();
 
       setGlobal('XMLHttpRequest', class {
         upload = {};
@@ -122,12 +129,28 @@ describe('cola de envíos contra el servidor real', { timeout: 120_000 }, () => 
         }
       });
 
+      setGlobal('fetch', async (input: string, init?: RequestInit) => {
+        if (!input.startsWith('/')) return realFetch(input, init);
+        if (net === 'sin señal') throw new TypeError('sin señal');
+        // El portal de un wifi contesta por el servidor.
+        if (net === 'ocupado') {
+          const [status, body] = pick([[503, '{"error":"ocupado"}'], [200, '<h1>Bienvenido</h1>'], [404, '<h1>No está</h1>'], [404, '{}'], [200, '{}']] as const);
+          return new Response(body, { status });
+        }
+        const res = await realFetch(new URL(input, url), init);
+        if (net === 'respuesta perdida') throw new TypeError('se cortó');
+        return res;
+      });
+
       const write = (valid = random() < 0.7): Payload => {
         const key = `r${round}-${++made}`;
+        // Los de antes de la consulta no tienen clave.
+        const tracking_key = random() < 0.8 ? newTrackingKey() : undefined;
+        trackingKeys.set(key, tracking_key);
         return {
           kind: 'ayuda', topic: 'agua_comida', province: 'Manabí', place: 'Junto a la escuela inventada', latitude: null, longitude: null,
           details: `Pedido inventado ñ ${key} ${'x'.repeat(upTo(3) * 400)}`, phone: valid ? '0990000111' : '12', photos: random() < 0.2 ? [PNG] : [],
-          lopdp_consent_accepted: true, idempotency_key: key, written_at: new Date(now).toISOString(),
+          lopdp_consent_accepted: true, idempotency_key: key, ...(tracking_key && { tracking_key }), written_at: new Date(now).toISOString(),
         };
       };
       const old: StoredPending[] = Array.from({ length: upTo(4) }, () => {
@@ -153,6 +176,7 @@ describe('cola de envíos contra el servidor real', { timeout: 120_000 }, () => 
           const row = rows.get(key);
           if (row?.sent) {
             assert.ok(codes.has(key), `${key} dice que llegó y no llegó. ${where()}`);
+            assert.equal(row.sent.tracking_key, trackingKeys.get(key), `${key} llegó sin su clave. ${where()}`);
             kept.delete(key);
             shown.add(key);
             continue;
@@ -175,11 +199,47 @@ describe('cola de envíos contra el servidor real', { timeout: 120_000 }, () => 
       const forget = async (tab: Tab, key: string) => {
         if (await tab.removePending(key).then(() => true, () => false) || !db.rows().some((row) => row.key === key)) {
           kept.delete(key);
+          shown.delete(key);
           erasedByPerson.add(key);
         }
       };
 
+      const seenAt = () => new Map(db.rows().map((row) => [row.key, row.sent?.seen]));
+      /** Con señal y espacio, el teléfono dice lo mismo que el servidor. Si no, conserva lo último que supo. */
+      const consult = async (tab: Tab) => {
+        const { items } = await pendingSnapshot();
+        const before = seenAt();
+        await tab.checkStates(items, true);
+        for (const { key, sent } of db.rows()) {
+          if (!sent?.tracking_key) assert.equal(sent?.seen, undefined);
+          else if (net !== 'ok' || db.faults.full) {
+            assert.deepEqual(sent.seen, before.get(key), `cambió lo último que se supo de ${key}. ${where()}`);
+            if (sent.seen) seen('sin respuesta, queda lo último');
+          } else {
+            const truth = byTeam.has(key) ? byTeam.get(key) : 'nuevo';
+            assert.equal(sent.seen!.state?.status ?? null, truth, `el estado de ${key} no es el del servidor. ${where()}`);
+            assert.equal(sent.seen!.at, new Date(now).toISOString());
+            seen(`estado: ${truth}`);
+          }
+        }
+      };
+
       const steps: Record<string, () => Promise<unknown>> = {
+        async consultar() { await consult(pick(phone)); },
+        async 'borrar mientras consulta'() {
+          const { items } = await pendingSnapshot();
+          const key = pick(items.filter((i) => i.sent?.tracking_key).map((i) => i.key));
+          const asking = phone.map((tab) => tab.checkStates(items, true));
+          if (key) await forget(phone[0], key);
+          await Promise.all(asking);
+        },
+        async 'el equipo cambia el estado'() {
+          const key = pick([...codes.keys()].filter((k) => !erasedByTeam.has(k)));
+          if (!key) return;
+          const status = pick(['nuevo', 'en_atencion', 'resuelto'] as const);
+          assert.equal((await team('PATCH', `/${[...codes.get(key)!][0]}`, { status })).status, 200);
+          byTeam.set(key, status);
+        },
         async guardar() {
           const payload = write();
           // El formulario intenta enviar primero: a veces llega y solo se pierde la respuesta.
@@ -230,6 +290,7 @@ describe('cola de envíos contra el servidor real', { timeout: 120_000 }, () => 
           const content = await phone[0].readPending(wrong.key).catch(() => null);
           if (!content) return;
           const fixed = { ...content, phone: '0990000222', idempotency_key: `r${round}-${++made}`, written_at: new Date(now).toISOString() } as Payload;
+          trackingKeys.set(fixed.idempotency_key, fixed.tracking_key);
           if (!await save(phone[0], fixed)) return;
           await forget(phone[0], wrong.key);
           seen('corregido');
@@ -241,6 +302,7 @@ describe('cola de envíos contra el servidor real', { timeout: 120_000 }, () => 
           assert.equal((await team('PATCH', `/${id}`, { archived: true })).status, 200);
           assert.equal((await team('DELETE', `/${id}`)).status, 204);
           erasedByTeam.add(key);
+          byTeam.set(key, null);
         },
       };
 
@@ -261,6 +323,14 @@ describe('cola de envíos contra el servidor real', { timeout: 120_000 }, () => 
       const last = await openTab();
       await last.sendPending();
       await check();
+      await consult(last);
+      for (const [key, [id]] of [...codes].map(([k, ids]) => [k, [...ids]] as const)) {
+        if (erasedByTeam.has(key)) continue;
+        const status = pick(['nuevo', 'en_atencion', 'resuelto'] as const);
+        assert.equal((await team('PATCH', `/${id}`, { status })).status, 200);
+        byTeam.set(key, status);
+      }
+      await consult(last);
       const { reports } = await (await team('GET')).json() as { reports: Record<string, any>[] };
       for (const [key, payload] of waiting) {
         const row = db.rows().find((r) => r.key === key)!;
@@ -287,7 +357,8 @@ describe('cola de envíos contra el servidor real', { timeout: 120_000 }, () => 
       await check();
     }
     // El generador sí llegó a cada caso que importa.
-    for (const what of ['entregado', 'entregado días después', 'primer intento sin respuesta', 'rechazado y conservado', 'se cierra a media escritura', 'corregido', 'borrar mientras envía']) {
+    for (const what of ['entregado', 'entregado días después', 'primer intento sin respuesta', 'rechazado y conservado', 'se cierra a media escritura', 'corregido', 'borrar mientras envía',
+      'estado: nuevo', 'estado: en_atencion', 'estado: resuelto', 'estado: null', 'sin respuesta, queda lo último']) {
       assert.ok((tally[what] ?? 0) >= 5, `caso sin probar: ${what} (${JSON.stringify(tally)})`);
     }
     console.log(`casos: ${JSON.stringify(tally)}`);

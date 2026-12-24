@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
-import { removePending, savePending, sendPending } from '../src/public/pending';
+import { checkStates, removePending, savePending, saveReceipt, sendPending } from '../src/public/pending';
 import {
   changePending, deletePending, insertPending, openPending,
   pendingSnapshot, readPendingRecord, sealPending, type StoredPending,
 } from '../src/public/pendingStorage';
+import { newTrackingKey, readCode, readKey, showKey } from '../src/public/tracking';
+import { TRACKING_KEY } from '../src/types/quickReports';
 import { memoryDatabase } from './memory-database';
 
 const idb = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
 const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
 const xhrDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'XMLHttpRequest');
 const cryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'fetch')!;
 const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
 const fixed = Date.parse('2026-12-23T12:00:00Z');
 const saved_at = new Date(fixed).toISOString();
@@ -34,6 +37,7 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, 'window');
   if (xhrDescriptor) Object.defineProperty(globalThis, 'XMLHttpRequest', xhrDescriptor);
   else Reflect.deleteProperty(globalThis, 'XMLHttpRequest');
+  Object.defineProperty(globalThis, 'fetch', fetchDescriptor);
   if (navigatorDescriptor) Object.defineProperty(globalThis, 'navigator', navigatorDescriptor);
   if (cryptoDescriptor) Object.defineProperty(globalThis, 'crypto', cryptoDescriptor);
   else Reflect.deleteProperty(globalThis, 'crypto');
@@ -153,6 +157,44 @@ test('de un envío que ya llegó solo queda el código', async () => {
   ]);
   await pendingSnapshot();
   assert.deepEqual(db.rows().map(({ token: _token, ...row }) => row), [{ ...metadata, key: 'claro' }, { ...metadata, key: 'cifrado' }]);
+});
+
+test('un pedido que llega a la primera también deja su código y su clave, y sin espacio avisa a quien llama', async () => {
+  const db = memoryDatabase();
+  const sent = { id: 'AY-1', no_photos: false, tracking_key: 'ABCDEFGH23456789' };
+  await saveReceipt('ayuda', 'directo', sent);
+  assert.deepEqual((await pendingSnapshot()).items, [{ key: 'directo', kind: 'ayuda', saved_at, sent }]);
+  db.faults.full = true;
+  await assert.rejects(saveReceipt('ayuda', 'otro', sent), { name: 'QuotaExceededError' });
+});
+
+test('la consulta lleva la clave en el cuerpo y se repite sola cada cinco minutos, aunque salte el reloj', async () => {
+  const db = memoryDatabase();
+  const calls: [string, string][] = [];
+  Object.defineProperty(globalThis, 'fetch', {
+    configurable: true,
+    value: async (url: string, init: RequestInit) => {
+      calls.push([url, String(init.body)]);
+      return new Response(JSON.stringify({ status: 'en_atencion', changed_at: saved_at }));
+    },
+  });
+  await saveReceipt('ayuda', 'con-clave', { id: 'AY-1', no_photos: false, tracking_key: 'ABCDEFGH23456789' });
+  await saveReceipt('ayuda', 'de-antes', { id: 'AY-2', no_photos: false });
+  const check = async (all: boolean) => checkStates((await pendingSnapshot()).items, all);
+  await check(false);
+  assert.deepEqual(calls, [['/api/v1/quick-reports/status', '{"id":"AY-1","tracking_key":"ABCDEFGH23456789"}']]);
+  after(4 * 60_000);
+  await check(false);
+  assert.equal(calls.length, 1, 'todavía no pasan cinco minutos');
+  await check(true);
+  assert.equal(calls.length, 2, 'al volver a la página se consulta igual');
+  after(10 * 60_000);
+  await check(false);
+  assert.equal(calls.length, 3);
+  after(-2 * DAY);
+  await check(false);
+  assert.equal(calls.length, 4, 'con el reloj atrasado también');
+  assert.equal(db.rows().find((row) => row.key === 'con-clave')?.sent?.seen?.state?.status, 'en_atencion');
 });
 
 test('si se cancela durante el cifrado no reaparece el envío', async () => {
@@ -356,4 +398,19 @@ test('la confirmación que llega días después guarda el código, salvo que la 
       assert.equal(db.rows()[0].sealed, undefined);
     }
   }
+});
+
+test('la clave de consulta es al azar y se lee como la escriba la persona', () => {
+  const keys = Array.from({ length: 500 }, newTrackingKey);
+  assert.equal(new Set(keys).size, keys.length);
+  assert.equal(new Set(keys.join('')).size, 32, 'cada carácter vale 5 bits');
+  for (const [i, key] of keys.entries()) {
+    assert.match(key, TRACKING_KEY);
+    // Con guiones, espacios y minúsculas en cualquier lugar.
+    const typed = [...showKey(key)].map((c, at) => [c, c.toLowerCase(), `${c} `, ` ${c}`][(i * 7 + at * at) % 4]).join('');
+    assert.equal(readKey(typed), key, typed);
+    assert.equal(readKey(typed.slice(2)), undefined, typed);
+  }
+  for (const typed of ['AY-0A1B2C3D', 'ay0a1b2c3d', ' ay - 0a1b 2c3d ']) assert.equal(readCode(typed), 'AY-0A1B2C3D', typed);
+  for (const typed of ['', 'AY-', '0A1B2C3D', 'AY-0A1B2C3', 'AY-0A1B2C3G']) assert.equal(readCode(typed), undefined, typed);
 });

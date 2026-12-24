@@ -112,3 +112,10 @@ Nada de esto pide una cuenta. Cómo se usan: [README](README.md).
 - **Rol:** visitante
 - **Pasos:** al final de «Dónde hay ayuda», leer cómo funciona la lista y cómo agregar un centro. Pulsar «Registrar mi centro».
 - **Resultado esperado:** dice quién publica los lugares, cuándo dejan de salir y los pasos para agregar uno. El enlace abre el formulario para registrar un centro.
+
+## PUB-20 · Saber cómo va un pedido
+
+- **Rol:** visitante y coordinación
+- **Cubre:** `#seguimiento`
+- **Pasos:** enviar un pedido con señal. Pulsar «Ver desde otro teléfono» y copiar o compartir. Coordinación lo pasa a «En atención». Volver al inicio en el mismo teléfono. En otro teléfono, abrir «Consultar un pedido» desde el pie de página, probar una clave equivocada y después la correcta. Coordinación lo pasa a «Resuelto» y lo archiva. Pulsar «Ya lo anoté».
+- **Resultado esperado:** en el teléfono que lo envió, el estado y la hora del último cambio salen sin escribir nada. Dice que el estado lo pone el equipo y que no significa que la ayuda va en camino. El 911 está a la vista. En el otro teléfono hacen falta el código y la clave, y no se ven el teléfono, el lugar ni el detalle. Con otra clave dice que no lo encuentra. Archivado, ya no muestra el estado. «Ya lo anoté» pide confirmar, porque borra la clave. La clave no aparece en ninguna dirección.
